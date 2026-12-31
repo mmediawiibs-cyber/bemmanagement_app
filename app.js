@@ -18,11 +18,8 @@ const INITIAL = {"INITIAL_UNITS":[{"id":"u-bph","nama":"Badan Pengurus Harian (B
 const VERSION = "1.0.0-vanilla";
 const LOCAL_KEY = "bemstit_vanilla_v1";
 const isLocalHost = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
-// Authentication is intentionally paused for the current prototype.
- // Firebase configuration and the original authenticated login flow remain in this file
- // so they can be re-enabled later without rebuilding the authentication logic.
-const FIREBASE_ENABLED = true;
-const firebaseConfigured = FIREBASE_ENABLED && Object.values(FIREBASE_CONFIG).every(v => v && !String(v).startsWith("ISI_"));
+// Firebase Authentication and Firestore are enabled.
+const firebaseConfigured = Object.values(FIREBASE_CONFIG).every(v => v && !String(v).startsWith("ISI_"));
 const state = {
   user: null, mode: "unconfigured", auth: null, db: null, storage: null, fb: null,
   members: INITIAL.INITIAL_ANGGOTA.map(normalizeMember),
@@ -179,7 +176,17 @@ async function initFirebase(){
   state.fb={...appMod,...authMod,...firestoreMod,...storageMod};
   const app=state.fb.initializeApp(FIREBASE_CONFIG);
   state.auth=state.fb.getAuth(app); state.db=state.fb.getFirestore(app); state.storage=state.fb.getStorage(app); state.mode="firebase";
-  // Firebase Anonymous Auth berjalan di latar belakang; UI tetap hanya memilih role.
+  state.fb.onAuthStateChanged(state.auth, async user=>{
+    if(!user||state.user)return;
+    try{
+      const snap=await state.fb.getDoc(state.fb.doc(state.db,"userProfiles",user.uid));
+      if(!snap.exists())return;
+      const profile=snap.data();
+      if(profile.status!=="aktif"){await state.fb.signOut(state.auth);renderLogin({text:"Akun Anda masih menunggu persetujuan Super Admin/BPH."});return;}
+      state.user={uid:user.uid,memberId:profile.memberId||user.uid,name:profile.name||"Pengguna",role:profile.role||"anggota",unitId:profile.unitId||"",title:profile.title||""};
+      await refreshData(); subscribeMeetingStream(); renderApp();
+    }catch(error){console.warn("Pemulihan sesi Firebase gagal",error);}
+  });
   return true;
 }
 async function cloudCollection(name){
@@ -201,21 +208,17 @@ async function saveRecord(collectionName, record){
   if(state.mode==="local"){ saveLocal(); return; }
   if(state.mode!=="firebase") throw new Error("Firebase belum dikonfigurasi.");
   const {id,...data}=record;
-  await state.fb.setDoc(state.fb.doc(state.db,collectionName,id),{...data,updatedAt:new Date().toISOString()},{merge:true});
-  await writeCloudAudit("write",collectionName,id);
+  const ref=state.fb.doc(state.db,collectionName,id);
+  const existing=await state.fb.getDoc(ref);
+  const now=new Date().toISOString();
+  const audit={updatedAt:now,updatedBy:state.user?.uid||"unknown",updatedByName:state.user?.name||"Sistem",updatedByRole:state.user?.role||"unknown"};
+  if(!existing.exists())Object.assign(audit,{createdAt:now,createdBy:state.user?.uid||"unknown",createdByName:state.user?.name||"Sistem",createdByRole:state.user?.role||"unknown"});
+  await state.fb.setDoc(ref,{...data,...audit},{merge:true});
 }
 async function removeRecord(collectionName,id){
   if(state.mode==="local"){ saveLocal(); return; }
-  if(state.mode!=="firebase") throw new Error("Firebase belum terhubung.");
   await state.fb.deleteDoc(state.fb.doc(state.db,collectionName,id));
-  await writeCloudAudit("delete",collectionName,id);
-}
-async function writeCloudAudit(action,collectionName,recordId){
-  if(state.mode!=="firebase"||!state.fb||!state.db)return;
-  try{
-    const ref=state.fb.doc(state.fb.collection(state.db,"activityLogs"));
-    await state.fb.setDoc(ref,{action,collection:collectionName,recordId,role:state.user?.role||"unknown",actor:state.user?.name||"Pengguna tanpa akun",anonymousUid:state.auth?.currentUser?.uid||null,createdAt:new Date().toISOString(),source:"bem-management-app"});
-  }catch(error){console.warn("Data tersimpan, tetapi log aktivitas gagal ditulis:",error);}
+  await state.fb.addDoc(state.fb.collection(state.db,"activityLogs"),{action:"record_deleted",collection:collectionName,recordId:id,byUid:state.user?.uid||"unknown",byName:state.user?.name||"Sistem",byRole:state.user?.role||"unknown",at:new Date().toISOString()});
 }
 async function uploadProof(file,folder){
   if(!file)return "";
@@ -238,46 +241,32 @@ async function refreshData(){
 }
 
 function renderLogin(message=""){
-  // Temporary role-only entry. The previous username/password + Firebase login
-  // implementation is retained below in the codebase for later reactivation.
-  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Sistem Informasi &amp; Perbendaharaan Organisasi</p></header><div class="login-body"><h2>Selamat Datang</h2><p class="intro">Pilih role untuk masuk ke aplikasi.</p>${message?`<div class="alert ${message.type||""}">${esc(message.text)}</div>`:""}<form id="loginForm"><div class="field"><label for="loginRole">Masuk sebagai</label><select id="loginRole" class="select" required><option value="">Pilih role</option><option value="bph">BPH</option><option value="kadiv">Kadiv</option><option value="anggota">Anggota</option><option value="super_admin">Super Admin</option></select></div><button class="btn btn-primary btn-block" type="submit">Masuk ke Aplikasi</button></form><p class="login-note">Pilih role untuk masuk. Koneksi dan penyimpanan data menggunakan Firebase.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
+  const choices=memberOptgroupOptions("",false);
+  const registrationUrl=new URL("register.html",location.href).href;
+  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Sistem Informasi &amp; Perbendaharaan Organisasi</p></header><div class="login-body"><h2>Selamat Datang</h2><p class="intro">Pilih nama anggota dan masukkan password.</p>${message?`<div class="alert ${message.type||""}">${esc(message.text)}</div>`:""}<form id="loginForm"><div class="field"><label for="loginMember">Nama anggota</label><select id="loginMember" class="select" required>${choices}</select></div><div class="field"><label for="loginPassword">Password</label><input id="loginPassword" class="input" type="password" autocomplete="current-password" placeholder="Masukkan password" required></div><button class="btn btn-primary btn-block" type="submit">Masuk ke Aplikasi</button></form><p class="login-note">Belum memiliki akun? <a href="${registrationUrl}">Daftar akun petugas BEM</a></p><p class="login-note">Autentikasi dan penyimpanan menggunakan Firebase.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
   $("#loginForm").addEventListener("submit",login);
 }
 async function login(event){
   event.preventDefault();
-  const selectedRole=$("#loginRole").value;
-  if(!selectedRole)return;
+  const memberId=$("#loginMember").value; const password=$("#loginPassword").value;
+  const selected=state.members.find(m=>m.id===memberId);
+  if(!selected)return;
   showBusy(true);
   try{
-    let selected=null;
-    if(selectedRole==="super_admin"){
-      selected={id:"superadmin",nama:"Super Admin",jabatan:"Administrator Sistem",role:"super_admin",unitId:""};
-    }else if(selectedRole==="bph"){
-      selected=state.members.find(m=>m.unitId==="u-bph")||state.members.find(m=>["ketua_bem","bendahara","sekretaris","super_admin"].includes(m.role));
-    }else if(selectedRole==="kadiv"){
-      selected=state.members.find(m=>m.role==="kadiv"||["Ketua Divisi","Wakil Ketua Divisi"].includes(m.jabatan));
-    }else{
-      selected=state.members.find(m=>m.role==="anggota");
-    }
-    if(!selected)throw new Error("Data untuk role tersebut belum tersedia.");
-    // Role tetap dipilih manual; Firebase Anonymous Auth hanya menjadi identitas teknis koneksi.
-    if(state.mode!=="firebase")throw new Error("Firebase belum tersambung. Periksa konfigurasi dan koneksi internet.");
-    let credential=state.auth.currentUser;
-    if(!credential){
-      const result=await state.fb.signInAnonymously(state.auth);
-      credential=result.user;
-    }
-    state.user={uid:credential.uid,memberId:selected.id,name:selected.nama,role:selectedRole==="bph"?"ketua_bem":selectedRole,unitId:selected.unitId||"",title:selected.jabatan,superAdmin:selectedRole==="super_admin"};
-    await refreshData();
-    pushLog("Masuk",`${selectedRole.toUpperCase()} masuk ke aplikasi melalui Firebase`);
-    await writeCloudAudit("login", "sessions", credential.uid);
-    subscribeMeetingStream();
-    renderApp();
+    if(state.mode!=="firebase"||!state.auth)throw new Error("Firebase belum siap. Periksa konfigurasi dan koneksi.");
+    const email=`${selected.id}@bemstit.id`;
+    await state.fb.signInWithEmailAndPassword(state.auth,email,password);
+    const credential=state.auth.currentUser;
+    const profileSnap=await state.fb.getDoc(state.fb.doc(state.db,"userProfiles",credential.uid));
+    if(!profileSnap.exists())throw new Error("Profil anggota belum tersedia. Hubungi Super Admin.");
+    const profile=profileSnap.data();
+    if(profile.status!=="aktif")throw new Error("Akun belum disetujui atau sedang dinonaktifkan.");
+    state.user={uid:credential.uid,memberId:profile.memberId,name:profile.name,role:profile.role,unitId:profile.unitId||"",title:profile.title||""};
+    await refreshData(); subscribeMeetingStream(); renderApp();
   }catch(error){
-    renderLogin({text:error.message||"Tidak dapat masuk ke aplikasi."});
-  }finally{
-    showBusy(false);
-  }
+    console.error("Login Firebase gagal:",error);
+    renderLogin({text:error.code==="auth/invalid-credential"?"Nama atau password salah.":(error.message||"Login gagal.")});
+  }finally{showBusy(false);}
 }
 async function logout(){
   await stopAttendanceScanner();
@@ -331,7 +320,7 @@ function renderApp(){
       <div class="side-body"><div class="section-label">MENU UTAMA</div><nav aria-label="Navigasi aplikasi">${navHtml}</nav><div class="profile" title="${esc(state.user.name)}"><div class="avatar">${esc(initials)}</div><div class="profile-user-copy"><b>${esc(state.user.name)}</b>${role&&role.trim().toLowerCase()!==String(state.user.name||"").trim().toLowerCase()?`<small>${esc(role)}</small>`:""}</div></div><button class="btn btn-sm btn-block logout-sidebar" data-action="logout"><svg class="logout-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><path d="M19 12H5M12 5l-7 7 7 7"/></svg><span>Keluar Aplikasi</span></button></div>
     </aside>
     <div class="sidebar-tooltip" id="sidebarTooltip" role="tooltip" aria-hidden="true"></div>
-    <main class="main-area"><header class="topbar no-print"><div class="top-heading"><div class="top-title">${esc(VIEW_TITLES[state.view])}</div><div class="top-subtitle">Sistem Informasi &amp; Perbendaharaan Organisasi</div></div><div class="top-actions"><span class="sync-pill ${state.mode==="local"?"local":""}">${state.mode==="firebase"?"Firebase Aktif":"Data Browser Ini"}</span><div class="avatar">${esc(initials)}</div></div></header><section class="content" id="viewRoot">${renderView()}</section></main>
+    <main class="main-area"><header class="topbar no-print"><div class="top-heading"><div class="top-title">${esc(VIEW_TITLES[state.view])}</div><div class="top-subtitle">Sistem Informasi &amp; Perbendaharaan Organisasi</div></div><div class="top-actions"><span class="sync-pill ${state.mode==="local"?"local":""}">${state.mode==="local"?"Data Browser Ini":"Firebase"}</span><div class="avatar">${esc(initials)}</div></div></header><section class="content" id="viewRoot">${renderView()}</section></main>
   </div><nav class="mobile-bar no-print">${[{id:"dashboard",icon:"dashboard",label:"Beranda"},{id:"proker",icon:"proker",label:"Proker"},{id:"meetings",icon:"meetings",label:"Rapat"},{id:"expenses",icon:"expenses",label:"Belanja"},{id:"members",icon:"members",label:"Anggota"}].filter(i=>canOpen(i.id)).map(i=>`<button class="${state.view===i.id?"active":""}" data-action="navigate" data-view="${i.id}"><i>${renderMenuIcon(i.icon)}</i>${i.label}</button>`).join("")}</nav><div id="modalHost"></div><div id="toastArea" class="toast-area"></div><div id="globalBusy" class="hidden" style="position:fixed;inset:0;background:#ffffffa8;z-index:200;display:grid;place-items:center"><div class="panel">Memproses…</div></div>`;
   requestAnimationFrame(()=>{bindSidebarTooltips();animateDashboardNumbers();applyStaggerMotion();animateProgressBars();if(state.view==="meetings"){drawMeetingQrCodes();subscribeMeetingAttendance();if(state.mode==="local"&&canManageMembers())restoreLocalMeetingPeer();state.meetings.filter(m=>meetingStatus(m)==="active"&&canManageMembers()).forEach(m=>{if(state.mode==="firebase"&&(!m.qrToken||Number(m.qrExpiresAt||0)<=Date.now()))refreshMeetingQr(m.id).then(()=>startQrRotation(m.id));else if(!state.qrRotationTimers[m.id]&&m.qrToken)startQrRotation(m.id);});}});
 }
@@ -1375,7 +1364,7 @@ async function boot(){
         new Promise((_,reject)=>setTimeout(()=>reject(new Error("Koneksi awal Firebase terlalu lama.")),10000))
       ]);
     }else{
-      state.mode="local";
+      state.mode="unconfigured";
     }
   }catch(error){
     console.error("Inisialisasi Firebase gagal:",error);
