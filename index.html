@@ -1,90 +1,55 @@
 <!doctype html>
 <html lang="id">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#03224A" />
-    <meta
-      name="description"
-      content="Sistem Informasi dan Perbendaharaan Organisasi BEM STIT Al Wafi Bogor."
-    />
-    <title>Manajemen BEM STIT</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="./style.css" />
-    <script>
-      (() => {
-        let finished = false;
-        const root = () => document.getElementById("app");
-        window.__bemBootDone = () => {
-          finished = true;
-          clearTimeout(timer);
-        };
-        window.__bemBootFail = (message) => {
-          if (finished) return;
-          const app = root();
-          if (!app || !app.querySelector(".boot-screen")) return;
-          finished = true;
-          clearTimeout(timer);
-          app.innerHTML = `<main class="boot-error"><div class="boot-error-card"><div class="boot-mark">BEM</div><h1>Aplikasi belum berhasil dimuat</h1><p>${message || "Terjadi kendala saat menyiapkan aplikasi."}</p><p class="boot-error-help">Periksa koneksi internet, lalu coba muat ulang. Jika tetap terjadi, pastikan file index.html, style.css, dan app.js berada dalam satu folder dan nama file tidak berubah.</p><button type="button" onclick="window.location.reload()">Muat ulang aplikasi</button></div></main>`;
-        };
-        const timer = setTimeout(() => {
-          window.__bemBootFail(
-            "Proses awal melebihi 15 detik. Modul aplikasi mungkin gagal diunduh atau mengalami error JavaScript.",
-          );
-        }, 15000);
-        window.addEventListener(
-          "error",
-          (event) => {
-            if (event.target && event.target.tagName === "SCRIPT") {
-              window.__bemBootFail(
-                "File JavaScript tidak berhasil dimuat. Periksa apakah app.js tersedia di folder yang sama dengan index.html.",
-              );
-            } else if (event.error) {
-              console.error("Kesalahan saat memuat aplikasi:", event.error);
-              window.__bemBootFail(
-                "Terjadi kesalahan JavaScript saat aplikasi dimulai. Buka Console browser untuk melihat detailnya.",
-              );
-            }
-          },
-          true,
-        );
-        window.addEventListener("unhandledrejection", (event) => {
-          console.error("Kesalahan proses awal:", event.reason);
-          window.__bemBootFail(
-            "Proses awal aplikasi gagal. Periksa koneksi atau data browser, kemudian muat ulang.",
-          );
-        });
-      })();
-    </script>
-    <script
-      type="module"
-      src="./app.js"
-      onerror="window.__bemBootFail('File app.js gagal diunduh dari server.')"
-    ></script>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body>
-    <div id="app" aria-live="polite">
-      <div class="boot-screen">
-        <div class="boot-mark">BEM</div>
-        <strong>Menyiapkan Manajemen BEM STIT…</strong
-        ><span>Memuat antarmuka aplikasi</span>
-      </div>
-    </div>
-    <noscript>Aplikasi ini membutuhkan JavaScript aktif di browser.</noscript>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#03224A">
+  <meta name="description" content="Sistem Informasi dan Perbendaharaan Organisasi BEM STIT Al Wafi Bogor.">
+  <title>Manajemen BEM STIT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <script>
+    (() => {
+      let finished = false;
+      const root = () => document.getElementById("app");
+      window.__bemBootDone = () => { finished = true; clearTimeout(timer); };
+      window.__bemBootFail = (message) => {
+        if (finished) return;
+        const app = root();
+        if (!app || !app.querySelector(".boot-screen")) return;
+        finished = true;
+        clearTimeout(timer);
+        app.innerHTML = `<main class="boot-error"><div class="boot-error-card"><div class="boot-mark">BEM</div><h1>Aplikasi belum berhasil dimuat</h1><p>${message || "Terjadi kendala saat menyiapkan aplikasi."}</p><p class="boot-error-help">Periksa koneksi internet, lalu coba muat ulang. Jika tetap terjadi, pastikan file index.html, style.css, dan app.js berada dalam satu folder dan nama file tidak berubah.</p><button type="button" onclick="window.location.reload()">Muat ulang aplikasi</button></div></main>`;
+      };
+      const timer = setTimeout(() => {
+        window.__bemBootFail("Proses awal melebihi 15 detik. Modul aplikasi mungkin gagal diunduh atau mengalami error JavaScript.");
+      }, 15000);
+      window.addEventListener("error", (event) => {
+        if (event.target && event.target.tagName === "SCRIPT") {
+          window.__bemBootFail("File JavaScript tidak berhasil dimuat. Periksa apakah app.js tersedia di folder yang sama dengan index.html.");
+        } else if (event.error) {
+          console.error("Kesalahan saat memuat aplikasi:", event.error);
+          window.__bemBootFail("Terjadi kesalahan JavaScript saat aplikasi dimulai. Buka Console browser untuk melihat detailnya.");
+        }
+      }, true);
+      window.addEventListener("unhandledrejection", (event) => {
+        console.error("Kesalahan proses awal:", event.reason);
+        window.__bemBootFail("Proses awal aplikasi gagal. Periksa koneksi atau data browser, kemudian muat ulang.");
+      });
+    })();
+  </script>
+  <script type="module" src="./app.js" onerror="window.__bemBootFail('File app.js gagal diunduh dari server.')"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="boot-screen"><div class="boot-mark">BEM</div><strong>Menyiapkan Manajemen BEM STIT…</strong><span>Memuat antarmuka aplikasi</span></div>
+  </div>
+  <noscript>Aplikasi ini membutuhkan JavaScript aktif di browser.</noscript>
+</body>
 </html>
