@@ -8,36 +8,6 @@ const db=getFirestore();
 const REGION='asia-southeast2';
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
 
-exports.listRegistrableMembers=onCall({region:REGION},async()=>{
-  const snap=await db.collection('members').where('status','==','aktif').get();
-  const members=snap.docs.filter(d=>!d.data().authUid && d.data().accountStatus!=='aktif').map(d=>({id:d.id,name:d.data().nama||d.data().name||''})).filter(x=>x.name);
-  return {members};
-});
-
-exports.registerBemMember=onCall({region:REGION},async(req)=>{
-  const {memberId,code,password}=req.data||{};
-  if(typeof memberId!=='string'||typeof code!=='string'||typeof password!=='string')throw new HttpsError('invalid-argument','Data registrasi tidak lengkap.');
-  if(password.length<8)throw new HttpsError('invalid-argument','Password minimal 8 karakter.');
-  const ref=db.collection('members').doc(memberId);
-  const snap=await ref.get();
-  if(!snap.exists)throw new HttpsError('not-found','Nama anggota tidak ditemukan.');
-  const member=snap.data();
-  if(member.status==='nonaktif'||member.accountStatus==='aktif'||member.authUid)throw new HttpsError('failed-precondition','Anggota ini tidak tersedia untuk registrasi.');
-  if(!member.registrationCodeHash||hash(code)!==member.registrationCodeHash)throw new HttpsError('permission-denied','Kode registrasi salah atau sudah tidak berlaku.');
-  const role=member.role||'anggota';
-  const email=`${memberId}@bemstit.id`;
-  let user;
-  try{user=await getAuth().createUser({email,password,displayName:member.nama||member.name,disabled:false});}
-  catch(e){if(e.code==='auth/email-already-exists')throw new HttpsError('already-exists','Akun untuk nama ini sudah pernah dibuat.');throw new HttpsError('internal','Firebase gagal membuat akun.');}
-  try{
-    await getAuth().setCustomUserClaims(user.uid,{memberId,role,unitId:member.unitId||''});
-    await db.collection('userProfiles').doc(user.uid).set({uid:user.uid,memberId,name:member.nama||member.name,role,unitId:member.unitId||'',title:member.jabatan||'',status:'pending_approval',createdAt:FieldValue.serverTimestamp()});
-    await ref.update({authUid:user.uid,accountStatus:'pending_approval',registrationCodeHash:FieldValue.delete(),registeredAt:FieldValue.serverTimestamp()});
-    await db.collection('activityLogs').add({action:'account_registered',memberId,memberName:member.nama||member.name,role,uid:user.uid,at:FieldValue.serverTimestamp()});
-    return {success:true};
-  }catch(e){await getAuth().deleteUser(user.uid).catch(()=>{});throw new HttpsError('internal','Akun dibuat tetapi penyimpanan profil gagal. Silakan hubungi administrator.');}
-});
-
 exports.approveBemMember=onCall({region:REGION},async(req)=>{
   if(!req.auth)throw new HttpsError('unauthenticated','Login diperlukan.');
   const caller=req.auth.token;
@@ -61,4 +31,41 @@ exports.changeBemMemberRole=onCall({region:REGION},async(req)=>{
   const memberRef=db.collection('members').doc(authUser.customClaims?.memberId||'');if(authUser.customClaims?.memberId)await memberRef.update({role:newRole});
   await db.collection('activityLogs').add({action:'role_changed',targetUid:uid,oldRole,newRole,byUid:req.auth.uid,byRole:caller.role,at:FieldValue.serverTimestamp()});
   return {success:true,oldRole,newRole};
+});
+
+
+// Create all BEM member accounts using the temporary password. Only an existing
+// Super Admin custom claim can invoke this function. Existing accounts are never reset.
+exports.provisionBemAccounts=onCall({region:REGION,timeoutSeconds:300,memory:"512MiB"},async(req)=>{
+  if(!req.auth||req.auth.token.role!=="super_admin")throw new HttpsError('permission-denied','Hanya Super Admin yang dapat membuat akun anggota secara massal.');
+  const temporaryPassword='BEM12345';
+  const snap=await db.collection('members').where('status','==','aktif').get();
+  let created=0,skipped=0,failed=0;const errors=[];
+  for(const doc of snap.docs){
+    const member=doc.data();const memberId=doc.id;
+    if(member.authUid||member.accountStatus==='aktif'){skipped++;continue;}
+    const email=`${memberId}@bemstit.id`;
+    try{
+      let user;
+      try{user=await getAuth().getUserByEmail(email);skipped++;continue;}
+      catch(e){if(e.code!=='auth/user-not-found')throw e;}
+      user=await getAuth().createUser({email,password:temporaryPassword,displayName:member.nama||member.name||memberId,disabled:false});
+      const role=member.role||'anggota';
+      await getAuth().setCustomUserClaims(user.uid,{memberId,role,unitId:member.unitId||''});
+      await db.collection('userProfiles').doc(user.uid).set({uid:user.uid,memberId,name:member.nama||member.name||memberId,role,unitId:member.unitId||'',title:member.jabatan||'',status:'aktif',mustChangePassword:true,createdAt:FieldValue.serverTimestamp(),createdBy:req.auth.uid});
+      await doc.ref.update({authUid:user.uid,accountStatus:'aktif',accountCreatedAt:FieldValue.serverTimestamp()});
+      created++;
+    }catch(e){failed++;errors.push({memberId,message:e.message||'Gagal membuat akun'});}
+  }
+  await db.collection('activityLogs').add({action:'bulk_accounts_provisioned',created,skipped,failed,byUid:req.auth.uid,at:FieldValue.serverTimestamp()});
+  return {created,skipped,failed,errors};
+});
+
+exports.completeBemPasswordChange=onCall({region:REGION},async(req)=>{
+  if(!req.auth)throw new HttpsError('unauthenticated','Login diperlukan.');
+  const ref=db.collection('userProfiles').doc(req.auth.uid);const snap=await ref.get();
+  if(!snap.exists)throw new HttpsError('not-found','Profil akun tidak ditemukan.');
+  await ref.update({mustChangePassword:false,passwordChangedAt:FieldValue.serverTimestamp()});
+  await db.collection('activityLogs').add({action:'password_changed',uid:req.auth.uid,memberId:snap.data().memberId,at:FieldValue.serverTimestamp()});
+  return {success:true};
 });

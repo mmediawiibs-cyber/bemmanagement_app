@@ -1,17 +1,21 @@
-BEM MANAGEMENT — FIREBASE + ROLE SELECTOR
+BEM MANAGEMENT — KONFIGURASI FIREBASE
 
-Login tetap seperti yang diminta: hanya memilih role (BPH, Kadiv, Anggota, Super Admin), tanpa email dan password.
-Firebase Anonymous Authentication dipakai diam-diam sebagai identitas teknis agar Firestore Rules dapat mensyaratkan request.auth != null. Role yang dipilih dicatat pada log aktivitas, tetapi tidak menjadi bukti identitas orang.
+Aplikasi menggunakan Firebase Authentication (Email/Password), Cloud Firestore, Firebase Storage, dan Cloud Functions. Konfigurasi Firebase Web sudah berada di app.js. Konfigurasi web tersebut bukan service-account key.
 
-LANGKAH AKTIVASI
-1. Firebase Console > Authentication > Sign-in method > aktifkan Anonymous.
-2. Firebase Console > Firestore Database > Rules: salin rules dari FIREBASE_RULES_TESTING.txt untuk uji coba.
-3. Jika mengunggah bukti transaksi ke Storage, salin Storage Rules dari file yang sama ke Firebase Storage > Rules.
-4. Deploy tiga file aplikasi (index.html, style.css, app.js) ke GitHub/Vercel.
-5. Buka aplikasi, pilih role, lalu buat satu data uji (misalnya proker). Periksa Firestore > Data: koleksi prokers harus berisi dokumen baru. Koleksi activityLogs merekam login, write, dan delete.
+PERSIAPAN
+1. Pastikan Firebase project yang digunakan adalah mgbem-app.
+2. Aktifkan Authentication > Sign-in method > Email/Password.
+3. Siapkan koleksi Firestore members. ID dokumen harus sama dengan ID anggota yang dipakai aplikasi.
+4. Data anggota aktif minimal memiliki nama/nama (field nama atau name), role, unitId, jabatan, dan status: "aktif".
+5. Deploy Cloud Functions dan Firestore Rules dari folder proyek.
 
-CATATAN
-- Firebase config terpasang untuk project mgbem-app.
-- Data yang sudah tersimpan di localStorage browser lama tidak otomatis dipindahkan ke Firestore.
-- Jika muncul permission-denied, cek Anonymous Auth dan Firestore Rules.
-- Rules pengujian ini TIDAK AMAN untuk produksi. Pengunjung dapat membuat sesi anonymous dan mengakses database. Role selector tidak dapat mengamankan data dari manipulasi browser.
+DEPLOY
+- firebase use mgbem-app
+- cd functions && npm install && cd ..
+- firebase deploy --only functions,firestore:rules
+
+PENTING
+- Jangan gunakan rules pengujian yang mengizinkan semua pengguna membaca/menulis seluruh database.
+- Periksa matriks akses Firestore sebelum produksi. Rules saat ini membatasi akses ke pengguna terautentikasi dan koleksi aplikasi yang diizinkan, tetapi hak tulis pada koleksi aplikasi belum dibatasi per-role.
+- Jangan pernah menyimpan service-account JSON di folder website, repository, atau ZIP yang akan dibagikan.
+- Data localStorage dari browser lama tidak otomatis dipindahkan ke Firestore.

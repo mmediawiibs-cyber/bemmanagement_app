@@ -21,7 +21,7 @@ const isLocalHost = location.protocol === "file:" || ["localhost", "127.0.0.1"].
 // Firebase Authentication and Firestore are enabled.
 const firebaseConfigured = Object.values(FIREBASE_CONFIG).every(v => v && !String(v).startsWith("ISI_"));
 const state = {
-  user: null, mode: "unconfigured", auth: null, db: null, storage: null, fb: null,
+  user: null, mode: "unconfigured", auth: null, db: null, storage: null, fb: null, functions: null, authLoginInProgress: false,
   members: INITIAL.INITIAL_ANGGOTA.map(normalizeMember),
   students: INITIAL.INITIAL_ANGGOTA.map(m=>({id:`student-${m.id}`,nama:m.nama,nim:"",programStudi:"",angkatan:"",status:"aktif",createdAt:"data-awal"})),
   units: INITIAL.INITIAL_UNITS,
@@ -169,20 +169,22 @@ function pushLog(action,detail){ state.logs.unshift({id:uid("log"),action,detail
 async function initFirebase(){
   if(!firebaseConfigured) return false;
   const root="https://www.gstatic.com/firebasejs/12.11.0";
-  const [appMod,authMod,firestoreMod,storageMod]=await Promise.all([
+  const [appMod,authMod,firestoreMod,storageMod,functionsMod]=await Promise.all([
     import(`${root}/firebase-app.js`),import(`${root}/firebase-auth.js`),
-    import(`${root}/firebase-firestore.js`),import(`${root}/firebase-storage.js`)
+    import(`${root}/firebase-firestore.js`),import(`${root}/firebase-storage.js`),
+    import(`${root}/firebase-functions.js`)
   ]);
-  state.fb={...appMod,...authMod,...firestoreMod,...storageMod};
+  state.fb={...appMod,...authMod,...firestoreMod,...storageMod,...functionsMod};
   const app=state.fb.initializeApp(FIREBASE_CONFIG);
-  state.auth=state.fb.getAuth(app); state.db=state.fb.getFirestore(app); state.storage=state.fb.getStorage(app); state.mode="firebase";
+  state.auth=state.fb.getAuth(app); state.db=state.fb.getFirestore(app); state.storage=state.fb.getStorage(app); state.functions=state.fb.getFunctions(app,"asia-southeast2"); state.mode="firebase";
   state.fb.onAuthStateChanged(state.auth, async user=>{
-    if(!user||state.user)return;
+    if(!user||state.user||state.authLoginInProgress)return;
     try{
       const snap=await state.fb.getDoc(state.fb.doc(state.db,"userProfiles",user.uid));
       if(!snap.exists())return;
       const profile=snap.data();
-      if(profile.status!=="aktif"){await state.fb.signOut(state.auth);renderLogin({text:"Akun Anda masih menunggu persetujuan Super Admin/BPH."});return;}
+      if(profile.status!=="aktif"){await state.fb.signOut(state.auth);renderLogin({text:"Akun Anda belum aktif. Hubungi Super Admin/BPH."});return;}
+      if(profile.mustChangePassword){renderForcePasswordChange(profile);return;}
       state.user={uid:user.uid,memberId:profile.memberId||user.uid,name:profile.name||"Pengguna",role:profile.role||"anggota",unitId:profile.unitId||"",title:profile.title||""};
       await refreshData(); subscribeMeetingStream(); renderApp();
     }catch(error){console.warn("Pemulihan sesi Firebase gagal",error);}
@@ -242,8 +244,7 @@ async function refreshData(){
 
 function renderLogin(message=""){
   const choices=memberOptgroupOptions("",false);
-  const registrationUrl=new URL("register.html",location.href).href;
-  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Sistem Informasi &amp; Perbendaharaan Organisasi</p></header><div class="login-body"><h2>Selamat Datang</h2><p class="intro">Pilih nama anggota dan masukkan password.</p>${message?`<div class="alert ${message.type||""}">${esc(message.text)}</div>`:""}<form id="loginForm"><div class="field"><label for="loginMember">Nama anggota</label><select id="loginMember" class="select" required>${choices}</select></div><div class="field"><label for="loginPassword">Password</label><input id="loginPassword" class="input" type="password" autocomplete="current-password" placeholder="Masukkan password" required></div><button class="btn btn-primary btn-block" type="submit">Masuk ke Aplikasi</button></form><p class="login-note">Belum memiliki akun? <a href="${registrationUrl}">Daftar akun petugas BEM</a></p><p class="login-note">Autentikasi dan penyimpanan menggunakan Firebase.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
+  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Sistem Informasi &amp; Perbendaharaan Organisasi</p></header><div class="login-body"><h2>Selamat Datang</h2><p class="intro">Pilih nama anggota dan masukkan password.</p>${message?`<div class="alert ${message.type||""}">${esc(message.text)}</div>`:""}<form id="loginForm"><div class="field"><label for="loginMember">Nama anggota</label><select id="loginMember" class="select" required>${choices}</select></div><div class="field"><label for="loginPassword">Password</label><input id="loginPassword" class="input" type="password" autocomplete="current-password" placeholder="Masukkan password" required></div><button class="btn btn-primary btn-block" type="submit">Masuk ke Aplikasi</button></form><p class="login-note">Jika belum memiliki akun, hubungi administrator BEM.</p><p class="login-note">Autentikasi dan penyimpanan menggunakan Firebase.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
   $("#loginForm").addEventListener("submit",login);
 }
 async function login(event){
@@ -251,7 +252,7 @@ async function login(event){
   const memberId=$("#loginMember").value; const password=$("#loginPassword").value;
   const selected=state.members.find(m=>m.id===memberId);
   if(!selected)return;
-  showBusy(true);
+  showBusy(true); state.authLoginInProgress=true;
   try{
     if(state.mode!=="firebase"||!state.auth)throw new Error("Firebase belum siap. Periksa konfigurasi dan koneksi.");
     const email=`${selected.id}@bemstit.id`;
@@ -260,14 +261,39 @@ async function login(event){
     const profileSnap=await state.fb.getDoc(state.fb.doc(state.db,"userProfiles",credential.uid));
     if(!profileSnap.exists())throw new Error("Profil anggota belum tersedia. Hubungi Super Admin.");
     const profile=profileSnap.data();
-    if(profile.status!=="aktif")throw new Error("Akun belum disetujui atau sedang dinonaktifkan.");
+    if(profile.status!=="aktif")throw new Error("Akun belum aktif atau sedang dinonaktifkan.");
+    if(profile.mustChangePassword){renderForcePasswordChange(profile);return;}
     state.user={uid:credential.uid,memberId:profile.memberId,name:profile.name,role:profile.role,unitId:profile.unitId||"",title:profile.title||""};
     await refreshData(); subscribeMeetingStream(); renderApp();
   }catch(error){
     console.error("Login Firebase gagal:",error);
     renderLogin({text:error.code==="auth/invalid-credential"?"Nama atau password salah.":(error.message||"Login gagal.")});
-  }finally{showBusy(false);}
+  }finally{state.authLoginInProgress=false;showBusy(false);}
 }
+function renderForcePasswordChange(profile){
+  const name=esc(profile.name||"Petugas BEM");
+  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Pengamanan Akun Petugas</p></header><div class="login-body"><h2>Ganti Password Awal</h2><p class="intro">Halo, ${name}. Demi keamanan, ganti password sementara sebelum melanjutkan.</p><div id="passwordChangeMessage"></div><form id="forcePasswordForm"><div class="field"><label for="newPassword">Password baru</label><input id="newPassword" class="input" type="password" minlength="8" autocomplete="new-password" placeholder="Minimal 8 karakter" required></div><div class="field"><label for="confirmNewPassword">Konfirmasi password baru</label><input id="confirmNewPassword" class="input" type="password" minlength="8" autocomplete="new-password" placeholder="Ulangi password baru" required></div><button class="btn btn-primary btn-block" type="submit">Simpan Password Baru</button></form><p class="login-note">Password tidak disimpan di database aplikasi.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
+  $("#forcePasswordForm").addEventListener("submit",completeForcedPasswordChange);
+}
+async function completeForcedPasswordChange(event){
+  event.preventDefault();
+  const password=$("#newPassword").value,confirm=$("#confirmNewPassword").value;
+  const host=$("#passwordChangeMessage");
+  if(password.length<8){host.innerHTML='<div class="alert">Password baru minimal 8 karakter.</div>';return;}
+  if(password!==confirm){host.innerHTML='<div class="alert">Konfirmasi password tidak sama.</div>';return;}
+  const button=$('#forcePasswordForm button[type="submit"]');if(button){button.disabled=true;button.textContent="Menyimpan…";}
+  try{
+    const user=state.auth?.currentUser;if(!user)throw new Error("Sesi login tidak ditemukan. Silakan login kembali.");
+    await state.fb.updatePassword(user,password);
+    const finish=state.fb.httpsCallable(state.functions,"completeBemPasswordChange");
+    await finish({});
+    const profileSnap=await state.fb.getDoc(state.fb.doc(state.db,"userProfiles",user.uid));
+    const profile=profileSnap.data();
+    state.user={uid:user.uid,memberId:profile.memberId,name:profile.name,role:profile.role,unitId:profile.unitId||"",title:profile.title||""};
+    await refreshData();subscribeMeetingStream();renderApp();toast("Password berhasil diperbarui.");
+  }catch(error){console.error("Ganti password gagal:",error);host.innerHTML=`<div class="alert">${esc(error.message||"Password gagal diperbarui. Coba lagi.")}</div>`;if(button){button.disabled=false;button.textContent="Simpan Password Baru";}}
+}
+
 async function logout(){
   await stopAttendanceScanner();
   if(state.mode==="local"&&canManageMembers()){
