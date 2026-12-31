@@ -272,14 +272,14 @@ async function login(event){
 }
 function renderForcePasswordChange(profile){
   const name=esc(profile.name||"Petugas BEM");
-  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Pengamanan Akun Petugas</p></header><div class="login-body"><h2>Ganti Password Awal</h2><p class="intro">Halo, ${name}. Demi keamanan, ganti password sementara sebelum melanjutkan.</p><div id="passwordChangeMessage"></div><form id="forcePasswordForm"><div class="field"><label for="newPassword">Password baru</label><input id="newPassword" class="input" type="password" minlength="8" autocomplete="new-password" placeholder="Minimal 8 karakter" required></div><div class="field"><label for="confirmNewPassword">Konfirmasi password baru</label><input id="confirmNewPassword" class="input" type="password" minlength="8" autocomplete="new-password" placeholder="Ulangi password baru" required></div><button class="btn btn-primary btn-block" type="submit">Simpan Password Baru</button></form><p class="login-note">Password tidak disimpan di database aplikasi.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
+  $("#app").innerHTML=`<main class="login-wrap"><section class="login-card"><header class="login-brand">${logo()}<h1>Manajemen BEM STIT</h1><p>Pengamanan Akun Petugas</p></header><div class="login-body"><h2>Ganti Password Awal</h2><p class="intro">Halo, ${name}. Demi keamanan, ganti password sementara sebelum melanjutkan.</p><div id="passwordChangeMessage"></div><form id="forcePasswordForm"><div class="field"><label for="newPassword">Password baru</label><input id="newPassword" class="input" type="password" minlength="6" autocomplete="new-password" placeholder="Minimal 6 karakter" required></div><div class="field"><label for="confirmNewPassword">Konfirmasi password baru</label><input id="confirmNewPassword" class="input" type="password" minlength="8" autocomplete="new-password" placeholder="Ulangi password baru" required></div><button class="btn btn-primary btn-block" type="submit">Simpan Password Baru</button></form><p class="login-note">Password tidak disimpan di database aplikasi.</p></div></section></main><div id="toastArea" class="toast-area"></div>`;
   $("#forcePasswordForm").addEventListener("submit",completeForcedPasswordChange);
 }
 async function completeForcedPasswordChange(event){
   event.preventDefault();
   const password=$("#newPassword").value,confirm=$("#confirmNewPassword").value;
   const host=$("#passwordChangeMessage");
-  if(password.length<8){host.innerHTML='<div class="alert">Password baru minimal 8 karakter.</div>';return;}
+  if(password.length<6){host.innerHTML='<div class="alert">Password baru minimal 6 karakter.</div>';return;}
   if(password!==confirm){host.innerHTML='<div class="alert">Konfirmasi password tidak sama.</div>';return;}
   const button=$('#forcePasswordForm button[type="submit"]');if(button){button.disabled=true;button.textContent="Menyimpan…";}
   try{

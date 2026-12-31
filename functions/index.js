@@ -38,23 +38,21 @@ exports.changeBemMemberRole=onCall({region:REGION},async(req)=>{
 // Super Admin custom claim can invoke this function. Existing accounts are never reset.
 exports.provisionBemAccounts=onCall({region:REGION,timeoutSeconds:300,memory:"512MiB"},async(req)=>{
   if(!req.auth||req.auth.token.role!=="super_admin")throw new HttpsError('permission-denied','Hanya Super Admin yang dapat membuat akun anggota secara massal.');
-  const temporaryPassword='BEM12345';
+  const temporaryPassword='123456';
   const snap=await db.collection('members').where('status','==','aktif').get();
   let created=0,skipped=0,failed=0;const errors=[];
   for(const doc of snap.docs){
     const member=doc.data();const memberId=doc.id;
-    if(member.authUid||member.accountStatus==='aktif'){skipped++;continue;}
     const email=`${memberId}@bemstit.id`;
     try{
       let user;
-      try{user=await getAuth().getUserByEmail(email);skipped++;continue;}
-      catch(e){if(e.code!=='auth/user-not-found')throw e;}
-      user=await getAuth().createUser({email,password:temporaryPassword,displayName:member.nama||member.name||memberId,disabled:false});
+      try{user=await getAuth().getUserByEmail(email);await getAuth().updateUser(user.uid,{password:temporaryPassword,displayName:member.nama||member.name||memberId,disabled:false});}
+      catch(e){if(e.code!=='auth/user-not-found')throw e;user=await getAuth().createUser({email,password:temporaryPassword,displayName:member.nama||member.name||memberId,disabled:false});created++;}
       const role=member.role||'anggota';
       await getAuth().setCustomUserClaims(user.uid,{memberId,role,unitId:member.unitId||''});
-      await db.collection('userProfiles').doc(user.uid).set({uid:user.uid,memberId,name:member.nama||member.name||memberId,role,unitId:member.unitId||'',title:member.jabatan||'',status:'aktif',mustChangePassword:true,createdAt:FieldValue.serverTimestamp(),createdBy:req.auth.uid});
+      await db.collection('userProfiles').doc(user.uid).set({uid:user.uid,memberId,name:member.nama||member.name||memberId,role,unitId:member.unitId||'',title:member.jabatan||'',status:'aktif',mustChangePassword:true,updatedAt:FieldValue.serverTimestamp(),createdBy:req.auth.uid},{merge:true});
       await doc.ref.update({authUid:user.uid,accountStatus:'aktif',accountCreatedAt:FieldValue.serverTimestamp()});
-      created++;
+      skipped += 0;
     }catch(e){failed++;errors.push({memberId,message:e.message||'Gagal membuat akun'});}
   }
   await db.collection('activityLogs').add({action:'bulk_accounts_provisioned',created,skipped,failed,byUid:req.auth.uid,at:FieldValue.serverTimestamp()});
